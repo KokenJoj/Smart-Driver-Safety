@@ -31,7 +31,11 @@ npx wrangler pages deploy dist --project-name driversafety --branch main
 
 То же одной командой: `npm run deploy`. Нужен вход в Cloudflare: `npx wrangler login`. Через 10–20 секунд обновится https://driversafety.pages.dev/.
 
-## Публикация на GitHub Pages (запасная ссылка)
+## Публикация на GitHub Pages (автоматически)
+
+Репозиторий **bembido/Smart-Driver-Safety**: при каждом `git push` в ветку `main` workflow `.github/workflows/pages.yml` прогоняет автотесты, собирает `dist/` и публикует сайт на **https://bembido.github.io/Smart-Driver-Safety/**. Один раз в настройках репозитория должно быть выбрано: Settings → Pages → Source = **GitHub Actions**. Ход публикации виден во вкладке Actions.
+
+## Публикация на старый GitHub Pages (kartav2020physics)
 
 Старая версия лежит в репозитории `kartav2020physics/DRIVERSAFETY` (https://kartav2020physics.github.io/DRIVERSAFETY/). Чтобы обновить её:
 

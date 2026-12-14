@@ -3,7 +3,7 @@
 **AI-Powered Driver Fatigue & Road Safety Monitoring System**
 ONE LINK · SIX SIGNALS · THREE WARNING LEVELS · ONE GOAL: SAFER ROADS
 
-🔗 Сілтеме / Ссылка: **https://driversafety.pages.dev/** (Cloudflare Pages)
+🔗 Сілтеме / Ссылка: **https://bembido.github.io/Smart-Driver-Safety/** (GitHub Pages) · https://driversafety.pages.dev/ (Cloudflare Pages)
 
 ---
 
