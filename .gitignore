@@ -1,4 +1,13 @@
 .wrangler/
 node_modules/
+dist/
 .DS_Store
 Thumbs.db
+# materials that must never be published with the site
+*.ogg
+*.docx
+tools/.mp-cache/
+mobile/assets/web/
+mobile/android/build/
+# old single-file prototype, kept locally
+index_2.html

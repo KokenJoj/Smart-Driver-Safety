@@ -1,7 +1,7 @@
 // Unit tests of the analysis engine on synthetic landmarks.
 // Run:  node tests/run-tests.mjs
 // These tests check the algorithm logic. They do NOT replace tests on real people (see docs/TEST_REPORT.md).
-import { Engine, CFG, ear, mar, headPose, EYE_R, EYE_L } from '../js/engine.js';
+import { Engine, CFG, ear, mar, headPose, EYE_R, EYE_L, rmssd, lightQuality, band } from '../js/engine.js';
 import { TestRun, PROTOCOL, confusion, aggregate } from '../js/testmode.js';
 
 let pass = 0, fail = 0;
@@ -220,7 +220,54 @@ test('simulated person following the whole protocol -> metrics are computed', ()
   ok(m.yawn.found === 1 && m.yawn.falsePos === 0); ok(m.falseAlarms === 0, 'false alarms ' + m.falseAlarms);
   ok(m.alarmLatencyMs > 1500 && m.alarmLatencyMs < 2200, 'latency ' + m.alarmLatencyMs);
   const ag = aggregate([{ metrics: m }, { metrics: m }]); ok(ag.eyes.n === 2 * m.eyes.n);
+  ok(m.models && m.models.A && m.models.B && m.models.C, 'per-model metrics exist');
+  for (const M of ['A', 'B', 'C']) ok(m.models[M].falseAlarms === 0, `model ${M}: no false alarms while alert, got ${m.models[M].falseAlarms}`);
+  ok(m.models.A.latencyMs != null, 'model A (eyes only) reacts to closed eyes');
+  ok(ag.models.C.runs === 2, 'aggregate per model');
+  ok(m.models.C.n > 0 && m.models.C.fp === 0, 'model C: no alert frames while the actor is alert');
+  ok(m.validRate > 0.95, 'valid analysis time ' + m.validRate); ok(m.riskCalmStd != null && m.riskCalmMax < 31, 'risk stays low and stable while alert');
   results.push(`      sim: eye acc ${(m.eyes.acc * 100).toFixed(1)}%, head recall ${(m.head.rec * 100).toFixed(1)}%, latency ${Math.round(m.alarmLatencyMs)} ms`);
+  results.push(`      models (score >= 31 after 'close eyes'): A ${Math.round(m.models.A.latencyMs)} ms, B ${Math.round(m.models.B.latencyMs)} ms, C ${Math.round(m.models.C.latencyMs)} ms`);
+});
+
+// ---- data quality (DriveGuard AI 2.0) ----
+test('data quality: face visible + normal light = 100 % camera quality, no "unknown"', () => {
+  const e = calibrated(); const { st } = sim(e, 11000, () => face(), { light: 120 });
+  near(st.camQ, 1, 1e-9); ok(!st.unknown, 'known'); ok(st.dataQuality === 90, 'no watch -> 90 % of weighted evidence, got ' + st.dataQuality);
+});
+test('data quality: face lost -> score marked "not enough data", safety override still works', () => {
+  const e = calibrated(); sim(e, 3000, () => face());
+  const { st } = sim(e, 3500, () => null);
+  ok(st.camQ < CFG.minQuality, 'camera quality drops ' + st.camQ); ok(st.unknown, 'unknown'); ok(st.level !== 'green', 'face lost still warns');
+});
+test('data quality: dark frame lowers quality but the same face gives the same fatigue', () => {
+  near(lightQuality(10), 0.5, 1e-9); near(lightQuality(35), 0.75, 1e-9); near(lightQuality(200), 1, 1e-9); near(lightQuality(250), 0.8, 1e-9); near(lightQuality(null), 1, 1e-9);
+  const a = calibrated(), b = calibrated();
+  const fA = sim(a, 20000, k => face({ e: (k % 3000) < 900 ? 0.06 : 0.30 }), { light: 120 }).st;
+  const fB = sim(b, 20000, k => face({ e: (k % 3000) < 900 ? 0.06 : 0.30 }), { light: 30 }).st;
+  ok(fB.camQ < fA.camQ, 'dark = lower quality'); near(fA.fatigue, fB.fatigue, 1, 'quality scales all camera weights equally');
+});
+test('level and on-screen number agree at the band edges (30.6 -> 31 -> yellow)', () => {
+  const e = new Engine(); e.base = { ear: .3, mar: .1, pitch: .5, yaw: 0, roll: 0 };
+  const mk = headFor => e.finish({ t: 1000, face: true, events: [], perclos: 0, perclosCoverage: 20000, closedFor: 0, longBlinks: 0, yawns: 3,
+    headFor, nods: 0, hrDrop: null, camQ: 1, speed: null, limit: 0, faceLostFor: 0, mouthOpen: false }, true, []);
+  for (const hf of [2400, 2508, 2600]) { const r = mk(hf); ok(band(r.risk) === r.target, `risk ${r.risk} target ${r.target}`); }
+});
+test('model A uses a fixed EAR threshold (no personal calibration)', () => {
+  const e = calibrated();                          // baseline EAR 0.30 -> personal threshold 0.21
+  const { st } = sim(e, 12000, () => face({ e: 0.205 }));
+  ok(st.eyeClosed, 'personal detector: 0.205 < 0.21 = closed'); ok(st.closedForA === 0, 'fixed detector: 0.205 >= 0.20 = open');
+});
+test('a pulse typed by hand counts with half weight', () => {
+  const run = src => { const e = calibrated(); const fn = t => ({ hr: { value: t < 70000 ? 80 : 60, source: src, t } });
+    sim(e, 80000, () => face(), { fn }); return e; };
+  const ble = run('ble'), man = run('manual');
+  ok(ble.update({ t: ble._t, lm: face(), limit: 0, hr: { value: 60, source: 'ble', t: ble._t } }).comp.hr.q === 1, 'watch q=1');
+  ok(man.update({ t: man._t, lm: face(), limit: 0, hr: { value: 60, source: 'manual', t: man._t } }).comp.hr.q === CFG.manualHrQ, 'manual q=0.5');
+});
+test('HRV RMSSD formula and three-model risk bands', () => {
+  ok(rmssd([800, 800]) === null, 'needs 3 intervals'); near(rmssd([800, 810, 800, 810]), 10, 1e-9);
+  ok(band(30) === 'green' && band(31) === 'yellow' && band(61) === 'red');
 });
 
 test('negative control: a detector that sees nothing gets bad metrics', () => {

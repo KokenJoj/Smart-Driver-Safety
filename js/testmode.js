@@ -30,7 +30,8 @@ export class TestRun {
     let i = this.starts.findIndex((s, k) => rt >= s && rt < s + this.p[k].ms);
     const done = rt >= this.total;
     if (i < 0) i = this.p.length - 1;
-    this.frames.push({ rt, seg: i, face: st.face, eyeClosed: !!st.eyeClosed, head: st.head, level: st.level });
+    this.frames.push({ rt, seg: i, face: st.face, eyeClosed: !!st.eyeClosed, head: st.head, level: st.level, models: st.models || null,
+      risk: st.risk, unknown: !!st.unknown });
     for (const e of st.events || []) if (e.type === 'yawn') this.yawnT.push(rt);
     const R = { green: 0, yellow: 1, red: 2 };
     if (R[st.level] > R[this.lastLevel]) this.levelUps.push({ rt, to: st.level });
@@ -79,8 +80,44 @@ export function computeMetrics(run) {
       latency.push(hit ? hit.rt - a : null);
     }
   });
+  // Research Lab: the same frames scored by the three compared models (A eyes only, B fixed weights,
+  // C quality-adaptive). Bands come from the raw score only (no microsleep / face-lost overrides),
+  // so the comparison shows what each scoring rule sees by itself.
+  // Per-frame confusion matrix of every model: positive = frames of the "close eyes" step
+  // (after the reaction time), negative = frames of the "normal" steps BEFORE the first
+  // provocation (later calm steps still carry the 60 s PERCLOS memory of the closed eyes);
+  // predicted positive = the model's score is >= 31 (yellow or red).
+  const firstAlarm = p.findIndex(g => g.alarm);
+  const models = {};
+  for (const M of ['A', 'B', 'C']) {
+    let fa = 0, lat = [], prev = 'green'; const cm = [0, 0, 0, 0];
+    frames.forEach(f => {
+      const lv = f.models ? f.models[M] : 'green', g = p[f.seg], st = f.rt - starts[f.seg];
+      if (lv !== 'green' && prev === 'green' && g.noAlarm) fa++;
+      prev = lv;
+      if (!f.models || st > g.ms - SKIP_END) return;
+      if (g.alarm && st >= EYE_SKIP_START) add(cm, lv !== 'green', true);
+      else if (g.noAlarm && (firstAlarm < 0 || f.seg < firstAlarm)) add(cm, lv !== 'green', false);
+    });
+    p.forEach((g, k) => {
+      if (!g.alarm) return;
+      const a = starts[k], b = a + g.ms;
+      const hit = frames.find(f => f.rt >= a && f.rt <= b + 2000 && f.models && f.models[M] !== 'green');
+      lat.push(hit ? hit.rt - a : null);
+    });
+    const negH = p.reduce((a, g) => a + (g.noAlarm ? g.ms : 0), 0) / 3600000;
+    models[M] = { falseAlarms: fa, falseAlarmsPerHour: negH > 0 ? fa / negH : null, latencyMs: lat.length ? lat[0] : null, ...confusion(...cm) };
+  }
+  // valid analysis time: share of frames with enough camera data (no "not enough data" state)
+  const validN = frames.filter(f => f.face && !f.unknown).length;
+  // Risk Score stability while the person is alert (calm steps before the first provocation)
+  const calm = frames.filter(f => p[f.seg].noAlarm && (firstAlarm < 0 || f.seg < firstAlarm) && typeof f.risk === 'number').map(f => f.risk);
+  const mean = calm.length ? calm.reduce((a, b) => a + b, 0) / calm.length : null;
+  const riskStd = calm.length ? Math.sqrt(calm.reduce((a, b) => a + (b - mean) ** 2, 0) / calm.length) : null;
   const dur = frames.length > 1 ? frames[frames.length - 1].rt - frames[0].rt : 0;
   return {
+    models, validRate: frames.length ? validN / frames.length : null,
+    riskCalmMean: mean, riskCalmStd: riskStd, riskCalmMax: calm.length ? Math.max(...calm) : null,
     eyes: confusion(...e), head: confusion(...h),
     yawn: { found: yawnHit, total: yawnPos, falsePos: yawnFP },
     falseAlarms, negMinutes: negMs / 60000,
@@ -91,6 +128,8 @@ export function computeMetrics(run) {
   };
 }
 
+const avgOf = a => { const v = a.filter(x => x != null); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+const maxOf = a => { const v = a.filter(x => x != null); return v.length ? Math.max(...v) : null; };
 // combine many runs into one table (sums of confusion matrices)
 export function aggregate(results) {
   const sum = k => { const s = [0, 0, 0, 0]; for (const r of results) { const m = r.metrics[k]; s[0] += m.tp; s[1] += m.fp; s[2] += m.fn; s[3] += m.tn; } return confusion(...s); };
@@ -106,5 +145,17 @@ export function aggregate(results) {
     latencyMean: lat.length ? lat.reduce((a, b) => a + b, 0) / lat.length : null,
     latencyMax: lat.length ? Math.max(...lat) : null, alarmsMissed: missed,
     fpsMean: fps.length ? fps.reduce((a, b) => a + b, 0) / fps.length : null,
+    validRate: avgOf(results.map(r => r.metrics.validRate)),
+    riskCalmStd: avgOf(results.map(r => r.metrics.riskCalmStd)),
+    riskCalmMax: maxOf(results.map(r => r.metrics.riskCalmMax)),
+    models: Object.fromEntries(['A', 'B', 'C'].map(M => {
+      const rs = results.filter(r => r.metrics.models && r.metrics.models[M]);
+      const l = rs.map(r => r.metrics.models[M].latencyMs).filter(x => x != null);
+      const fa = rs.reduce((a, r) => a + r.metrics.models[M].falseAlarms, 0);
+      const nm = rs.reduce((a, r) => a + r.metrics.negMinutes, 0);
+      const s = [0, 0, 0, 0]; for (const r of rs) { const x = r.metrics.models[M]; if (x.tp != null) { s[0] += x.tp; s[1] += x.fp; s[2] += x.fn; s[3] += x.tn; } }
+      return [M, { runs: rs.length, falseAlarms: fa, falseAlarmsPerMin: nm > 0 ? fa / nm : null, falseAlarmsPerHour: nm > 0 ? fa * 60 / nm : null,
+        latencyMean: l.length ? l.reduce((a, b) => a + b, 0) / l.length : null, missed: rs.length - l.length, ...confusion(...s) }];
+    })),
   };
 }

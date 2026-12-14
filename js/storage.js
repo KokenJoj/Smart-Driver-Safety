@@ -1,3 +1,4 @@
+import { NATIVE, call } from './native.js';
 // Local storage of session summaries, per-second samples and test results.
 // Nothing leaves the device. No video, photos, names or coordinates are stored.
 const K_SESS = 'sds.sessions', K_TESTS = 'sds.tests', K_SET = 'sds.settings', K_SAMPLE = 'sds.samples.';
@@ -14,7 +15,8 @@ function write(k, v) {
 }
 
 export const SAMPLE_COLS = ['t_s', 'face', 'ear', 'perclos', 'eye_closed', 'blinks_min', 'mar', 'yawns_5min', 'head', 'nods_5min',
-  'hr_bpm', 'hr_source', 'speed_kmh', 'speed_source', 'limit_kmh', 'score_A_eyes', 'score_B_fixed', 'fatigue', 'risk', 'level', 'factors'];
+  'hr_bpm', 'hr_source', 'speed_kmh', 'speed_source', 'limit_kmh', 'score_A_eyes', 'score_B_fixed', 'fatigue_C', 'risk', 'level', 'factors',
+  'data_quality_pct', 'hrv_rmssd_ms', 'not_enough_data', 'fps', 'delegate', 'frame_errors'];
 
 export const Store = {
   sessions: () => read(K_SESS, []),
@@ -37,7 +39,14 @@ export const Store = {
   saveSettings(v) { write(K_SET, { ...read(K_SET, {}), ...v }); },
   clearAll() {
     for (const x of read(K_SESS, [])) localStorage.removeItem(K_SAMPLE + x.id);
-    localStorage.removeItem(K_SESS); localStorage.removeItem(K_TESTS);
+    for (const k of Object.keys(localStorage)) if (k.startsWith(K_SAMPLE)) localStorage.removeItem(k);   // orphans
+    localStorage.removeItem(K_SESS); localStorage.removeItem(K_TESTS); localStorage.removeItem(K_SET);
+  },
+  // everything stored by the app, for the JSON export (no video, no names, no coordinates)
+  exportAll() {
+    return { app: 'Smart Driver Safety', exported: new Date().toISOString(), settings: read(K_SET, {}),
+      sessions: read(K_SESS, []).map(s => ({ ...s, samples: s.hasSamples ? { columns: SAMPLE_COLS, rows: read(K_SAMPLE + s.id, []) } : null })),
+      tests: read(K_TESTS, []) };
   },
 };
 
@@ -45,9 +54,10 @@ export function toCSV(head, rows) {
   const esc = v => { if (v == null) return ''; const s = String(v); return /[",\n;]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
   return '﻿' + [head, ...rows].map(r => r.map(esc).join(',')).join('\r\n');
 }
-export function download(name, text) {
+export function download(name, text, type = 'text/csv;charset=utf-8') {
+  if (NATIVE) { call('saveFile', name, text, type); return; }    // Android app: save + share sheet
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }

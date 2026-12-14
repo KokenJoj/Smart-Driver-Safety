@@ -12,17 +12,24 @@
    - **Пульс вручную** — если часов нет.
 6. Нажмите **«Остановить мониторинг»**. Итог сессии сохранится во вкладке «Панель».
 
-**Установка как приложение (по желанию):** в меню браузера выберите «Добавить на главный экран». После первого открытия приложение запускается и без интернета.
+**Установка как приложение (по желанию):** в меню браузера выберите «Добавить на главный экран». После того как мониторинг один раз запущен с интернетом (загрузится AI-модель), приложение работает и без интернета.
+
+## Android-приложение (APK)
+
+Мобильная версия на Flutter лежит в папке `mobile/`. Готовый файл: `mobile/build/app/outputs/flutter-apk/app-release.apk`. Скопируйте его на телефон и установите (разрешите «Установку из неизвестных источников»). Приложение работает без интернета с первого запуска, умеет вибрировать, подключать Bluetooth-часы и сохранять CSV через «Поделиться». Сборка описана в [mobile/README.md](../mobile/README.md).
 
 ## Публикация на Cloudflare Pages (основная ссылка)
 
-Проект `driversafety` в Cloudflare Pages. Чтобы обновить сайт, из папки с файлами сайта выполните:
+Проект `driversafety` в Cloudflare Pages. **Публикуется только папка `dist/`**, а не вся папка проекта: в ней могут лежать документы, аудио и черновики, которые не должны попасть в интернет. `dist/` собирается скриптом, который копирует только файлы сайта (список берётся из `sw.js`):
 
 ```powershell
-npx wrangler pages deploy . --project-name driversafety --branch main
+npm run build
+```
+```powershell
+npx wrangler pages deploy dist --project-name driversafety --branch main
 ```
 
-(нужен вход в Cloudflare: `npx wrangler login`). Через 10–20 секунд обновится https://driversafety.pages.dev/.
+То же одной командой: `npm run deploy`. Нужен вход в Cloudflare: `npx wrangler login`. Через 10–20 секунд обновится https://driversafety.pages.dev/.
 
 ## Публикация на GitHub Pages (запасная ссылка)
 
@@ -30,19 +37,19 @@ npx wrangler pages deploy . --project-name driversafety --branch main
 
 **Через сайт GitHub (без программ):**
 1. Откройте репозиторий → **Add file → Upload files**.
-2. Перетащите **всё содержимое** папки проекта: `index.html`, `manifest.webmanifest`, `sw.js`, иконки и папки `css`, `js`, `docs`, `tests`, `README.md`.
+2. Выполните `npm run build` и перетащите **содержимое папки `dist/`** (index.html, sw.js, _headers, manifest.webmanifest, иконки, папки `css` и `js`). Исходники и документацию (`docs`, `tests`, `README.md`) можно добавить отдельно. **Не загружайте** аудио, `.docx` и `index_2.html`.
 3. Нажмите **Commit changes**. Через 1–2 минуты сайт обновится.
 
 **Через git:**
 ```powershell
 git clone https://github.com/kartav2020physics/DRIVERSAFETY.git
 ```
-Скопируйте файлы проекта в эту папку, затем:
+Выполните `npm run build` и скопируйте содержимое `dist/` в эту папку, затем:
 ```powershell
 git add -A
 ```
 ```powershell
-git commit -m "Smart Driver Safety v2.0"
+git commit -m "Smart Driver Safety v2.1"
 ```
 ```powershell
 git push
@@ -67,7 +74,7 @@ python -m http.server 8000
 Нужен Node.js 18 или новее:
 
 ```powershell
-node tests/run-tests.mjs
+npm test
 ```
 
 ## Если не работает

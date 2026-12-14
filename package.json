@@ -1,0 +1,12 @@
+{
+  "name": "smart-driver-safety",
+  "version": "2.1.2",
+  "private": true,
+  "type": "module",
+  "description": "AI-powered driver fatigue & road safety monitoring in the browser",
+  "scripts": {
+    "test": "node tests/run-tests.mjs",
+    "build": "node tools/build-site.mjs",
+    "deploy": "node tools/build-site.mjs && npx wrangler pages deploy dist --project-name driversafety --branch main"
+  }
+}
